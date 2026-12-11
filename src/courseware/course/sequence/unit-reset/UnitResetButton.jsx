@@ -30,17 +30,17 @@ function formatClock(seconds) {
   return `${mm}:${ss}`;
 }
 
-function secondsUntil(dateString) {
+function secondsUntil(dateString, clockOffset = 0) {
   if (!dateString) return null;
   const target = new Date(dateString).getTime();
   if (Number.isNaN(target)) return null;
-  return Math.max(0, Math.floor((target - Date.now()) / 1000));
+  return Math.max(0, Math.ceil((target - (Date.now() + clockOffset)) / 1000));
 }
 
 function refreshTimerFromWallClock(current) {
   if (!current) return current;
-  const nextRemaining = current.expiresAt ? secondsUntil(current.expiresAt) : current.remainingSeconds;
-  const nextCooldown = current.resetAvailableAt ? secondsUntil(current.resetAvailableAt) : current.cooldownSeconds;
+  const nextRemaining = current.expiresAt ? secondsUntil(current.expiresAt, current.clockOffset) : current.remainingSeconds;
+  const nextCooldown = current.resetAvailableAt ? secondsUntil(current.resetAvailableAt, current.clockOffset) : current.cooldownSeconds;
   return {
     ...current,
     remainingSeconds: nextRemaining === null || nextRemaining === undefined ? current.remainingSeconds : nextRemaining,
@@ -79,7 +79,9 @@ function normalizeTimerPayload(data) {
   );
   return {
     timerEnabled,
+    sessionId: data?.id ?? session?.id,
     status,
+    autoSubmitGraceActive: Boolean(data?.auto_submit_grace_active ?? session?.auto_submit_grace_active),
     remainingSeconds: rawRemaining === null || rawRemaining === undefined ? null : Math.max(0, Math.floor(Number(rawRemaining || 0))),
     cooldownSeconds: rawCooldown === null || rawCooldown === undefined ? 0 : Math.max(0, Math.floor(Number(rawCooldown || 0))),
     // v25.9.16.5.32 policy: a configured timed quiz always auto-submits
@@ -89,7 +91,7 @@ function normalizeTimerPayload(data) {
     lockAfterTimeout: true,
     expiresAt,
     resetAvailableAt: data?.reset_available_at || session?.reset_available_at || null,
-    serverNow: data?.server_now || session?.server_now || null,
+    clockOffset: (Date.parse(data?.server_now || session?.server_now) || Date.now()) - Date.now(),
     message: data?.message || session?.message || '',
   };
 }
@@ -548,15 +550,29 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
   }, [timer?.timerEnabled, timer?.expiresAt, timer?.resetAvailableAt, loadTimerStatus]);
 
   useEffect(() => {
-    if (!timer?.timerEnabled || timer.remainingSeconds !== 0 || timeoutHandledRef.current) return;
-    if (['EXPIRED', 'LOCKED', 'RESET_WAIT', 'RESET_READY'].includes(timer.status)) return;
-    timeoutHandledRef.current = true;
+    if (!timer?.timerEnabled || timer.remainingSeconds !== 0 || !timer.sessionId || timeoutHandledRef.current === timer.sessionId) return;
+    if (['LOCKED', 'RESET_WAIT', 'RESET_READY'].includes(timer.status)) return;
+    if (timer.status === 'EXPIRED' && !timer.autoSubmitGraceActive) return;
+    timeoutHandledRef.current = timer.sessionId;
 
     const handleTimeout = async () => {
       const client = getAuthenticatedHttpClient();
       const lmsBaseUrl = getLmsBaseUrl();
       let submittedProblemCount = 0;
-      try { await client.post(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/timeout`, quizSessionPayload); } catch (error) { /* continue */ }
+      const attemptPayload = { ...quizSessionPayload, session_id: timer.sessionId };
+      try {
+        const response = await client.post(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/timeout`, attemptPayload);
+        if (response?.data?.status !== 'SUBMITTING') {
+          await loadTimerStatus();
+          return;
+        }
+      } catch (error) {
+        if (error?.response?.status === 409) {
+          timeoutHandledRef.current = false;
+          await loadTimerStatus();
+          return;
+        }
+      }
       if (timer.autoSubmitOnTimeout) {
         submittedProblemCount = await new Promise((resolve) => {
           let resolved = false;
@@ -578,13 +594,13 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
       }
       try {
         await client.post(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/lock`, {
-          ...quizSessionPayload,
+          ...attemptPayload,
           submitted_problem_count: submittedProblemCount,
           auto_submit_done: true,
           auto_submit_mode: 'problem_check_api',
         });
       } catch (error) { /* server guard still blocks late submits after grace */ }
-      setTimer((current) => current ? {
+      setTimer((current) => current?.sessionId === timer.sessionId ? {
         ...current,
         status: 'EXPIRED',
         remainingSeconds: 0,
@@ -594,16 +610,12 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
     };
 
     handleTimeout();
-  }, [timer?.timerEnabled, timer?.remainingSeconds, timer?.status, timer?.autoSubmitOnTimeout, timer?.lockAfterTimeout, courseId, sequenceUsageKey, unitUsageKey, loadTimerStatus]);
+  }, [timer?.timerEnabled, timer?.remainingSeconds, timer?.sessionId, timer?.status, timer?.autoSubmitGraceActive, timer?.autoSubmitOnTimeout, timer?.lockAfterTimeout, courseId, sequenceUsageKey, unitUsageKey, loadTimerStatus]);
 
   if (!courseId || !unitUsageKey) return null;
 
   const handleReset = async () => {
-    const cooldownSeconds = timer?.cooldownSeconds || 0;
-    const cooldownNotice = cooldownSeconds > 0
-      ? `\n\nBạn đang trong thời gian chờ. Nếu chưa đủ thời gian, hệ thống sẽ báo còn phải chờ ${formatWaitTime(cooldownSeconds)}.`
-      : '';
-    const confirmed = window.confirm(`Bạn chắc chắn muốn làm lại bài này? Bài làm hiện tại sẽ bị xóa và hệ thống sẽ random lại bộ câu hỏi mới.${cooldownNotice}`);
+    const confirmed = window.confirm('Làm lại bài này? Bài làm hiện tại sẽ bị xóa. Hệ thống sẽ chọn lại câu hỏi và bắt đầu tính giờ cho lượt mới.');
     if (!confirmed) return;
 
     setLoading(true);
@@ -611,7 +623,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
       const client = getAuthenticatedHttpClient();
       const lmsBaseUrl = getLmsBaseUrl();
       const endpoint = timer?.timerEnabled ? `${lmsBaseUrl}/api/unit-reset/v1/quiz-session/reset` : `${lmsBaseUrl}/api/unit-reset/v1/reset/`;
-      const response = await client.post(endpoint, quizSessionPayload);
+      const response = await client.post(endpoint, { ...quizSessionPayload, session_id: timer?.sessionId });
       if (response?.data?.success === true || response?.data?.ok === true) {
         if (timer?.timerEnabled) {
           try {
@@ -647,7 +659,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
         try {
           const client = getAuthenticatedHttpClient();
           const lmsBaseUrl = getLmsBaseUrl();
-          const response = await client.post(`${lmsBaseUrl}/api/unit-reset/v1/reset/`, quizSessionPayload);
+          const response = await client.post(`${lmsBaseUrl}/api/unit-reset/v1/reset/`, { ...quizSessionPayload, session_id: timer?.sessionId });
           if (response?.data?.success === true || response?.data?.ok === true) {
             try {
               const startResponse = await startQuizSession(client, lmsBaseUrl, quizSessionPayload);
@@ -672,6 +684,11 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
             }
           }
         } catch (fallbackError) { /* continue */ }
+      }
+      if (data?.code === 'QUIZ_ATTEMPT_CHANGED') {
+        window.alert(data.message);
+        window.location.reload();
+        return;
       }
       if (data?.code === 'RESET_COOLDOWN' || data?.error_code === 'cooldown_not_expired') {
         const waitSeconds = Number(data?.wait_seconds || data?.remaining_seconds || data?.cooldown_remaining_seconds || 0);
@@ -769,7 +786,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
           type="button"
           className="btn btn-outline-primary unit-reset-panel__reset-btn"
           onClick={handleReset}
-          disabled={loading}
+          disabled={loading || timerLoading || isCoolingDown || timerStatus === 'SUBMITTING'}
         >
           {loading ? (
             <>
