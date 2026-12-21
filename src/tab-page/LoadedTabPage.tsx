@@ -1,27 +1,35 @@
 import React from 'react';
-import PropTypes from 'prop-types';
 import { Helmet } from 'react-helmet';
 
 import { getConfig } from '@edx/frontend-platform';
 import { useToggle } from '@openedx/paragon';
 
-import { CourseTabsNavigation } from '../course-tabs';
-import { useModel } from '../generic/model-store';
-import { AlertList } from '../generic/user-messages';
-import StreakModal from '../shared/streak-celebration';
-import InstructorToolbar from '../instructor-toolbar';
-import useEnrollmentAlert from '../alerts/enrollment-alert';
-import useLogistrationAlert from '../alerts/logistration-alert';
+import { CourseTabsNavigationSlot } from '@src/plugin-slots/CourseTabsNavigationSlot';
+
+import { useModel } from '@src/generic/model-store';
+import { AlertList } from '@src/generic/user-messages';
+import useEnrollmentAlert from '@src/alerts/enrollment-alert';
+import useLogistrationAlert from '@src/alerts/logistration-alert';
+import StreakModal from '@src/shared/streak-celebration';
+import InstructorToolbar from '@src/instructor-toolbar';
 
 import ProductTours from '../product-tours/ProductTours';
 
+interface LoadedTabPageProps {
+  activeTabSlug: string;
+  children?: React.ReactNode;
+  courseId: string;
+  metadataModel: string;
+  unitId?: string | null;
+}
+
 const LoadedTabPage = ({
   activeTabSlug,
-  children,
+  children = null,
   courseId,
   metadataModel,
-  unitId,
-}) => {
+  unitId = null,
+}: LoadedTabPageProps) => {
   const {
     celebrations,
     org,
@@ -42,6 +50,12 @@ const LoadedTabPage = ({
   const streakLengthToCelebrate = celebrations && celebrations.streakLengthToCelebrate;
   const streakDiscountCouponEnabled = celebrations && celebrations.streakDiscountEnabled && verifiedMode;
   const [isStreakCelebrationOpen,, closeStreakCelebration] = useToggle(streakLengthToCelebrate);
+
+  // The courseware tab renders its own <main id="main-content"> landmark inside <Sequence>
+  // so the sidebar navigation stays outside of it. All other tabs render the <main>
+  // landmark below, wrapping only the page children (not the alerts or tab navigation).
+  const isCourseware = activeTabSlug === 'courseware';
+  const ContentWrapper = isCourseware ? 'div' : 'main';
 
   return (
     <>
@@ -71,7 +85,7 @@ const LoadedTabPage = ({
         streakDiscountCouponEnabled={streakDiscountCouponEnabled}
         verifiedMode={verifiedMode}
       />
-      <main className="d-flex flex-column flex-grow-1">
+      <div className="d-flex flex-column flex-grow-1">
         <AlertList
           topic="outline"
           className="mx-5 mt-3"
@@ -80,27 +94,16 @@ const LoadedTabPage = ({
             ...logistrationAlert,
           }}
         />
-        <CourseTabsNavigation tabs={tabs} className="mb-3" activeTabSlug={activeTabSlug} />
-        <div id="main-content" className="container-xl">
+        <CourseTabsNavigationSlot tabs={tabs} activeTabSlug={activeTabSlug} />
+        <ContentWrapper
+          id={isCourseware ? undefined : 'main-content'}
+          className="container-xl d-flex flex-column flex-grow-1"
+        >
           {children}
-        </div>
-      </main>
+        </ContentWrapper>
+      </div>
     </>
   );
-};
-
-LoadedTabPage.propTypes = {
-  activeTabSlug: PropTypes.string.isRequired,
-  children: PropTypes.node,
-  courseId: PropTypes.string.isRequired,
-  metadataModel: PropTypes.string,
-  unitId: PropTypes.string,
-};
-
-LoadedTabPage.defaultProps = {
-  children: null,
-  metadataModel: 'courseHomeMeta',
-  unitId: null,
 };
 
 export default LoadedTabPage;
