@@ -1,0 +1,29 @@
+name: FPT Learning build
+on:
+  push:
+    branches: [build/server-test, build/production]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --no-audit --no-fund
+      - name: Build the production Learning bundle
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=5500
+          PUBLIC_PATH: /learning/
+        run: npm run build
+      - name: Check the compiled Unit Reset contract
+        run: |
+          set -euo pipefail
+          for marker in 'AI_MFE_REQUEST_RESIZE' 'unit_reset_nonce' 'AI_QUIZ_TIMEOUT_API_SUBMIT_DONE' '/api/unit-reset/v1/quiz-session/reset'; do
+            grep -RFq --include='*.js' "$marker" dist || { echo "Missing $marker"; exit 1; }
+          done
