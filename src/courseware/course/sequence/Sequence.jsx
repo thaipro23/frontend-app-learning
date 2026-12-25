@@ -9,8 +9,6 @@ import {
 import { useIntl } from '@edx/frontend-platform/i18n';
 import { useSelector } from 'react-redux';
 import SequenceExamWrapper from '@edx/frontend-lib-special-exams';
-import { AttemptContext } from './Unit/AttemptContext';
-import UnitResetButton from './unit-reset/UnitResetButton';
 
 import PageLoading from '@src/generic/PageLoading';
 import { useModel } from '@src/generic/model-store';
@@ -20,6 +18,8 @@ import { CourseOutlineSidebarSlot } from '@src/plugin-slots/CourseOutlineSidebar
 import { CourseOutlineSidebarTriggerSlot } from '@src/plugin-slots/CourseOutlineSidebarTriggerSlot';
 import { NotificationsDiscussionsSidebarSlot } from '@src/plugin-slots/NotificationsDiscussionsSidebarSlot';
 import SequenceNavigationSlot from '@src/plugin-slots/SequenceNavigationSlot';
+import { AttemptContext } from './Unit/AttemptContext';
+import UnitResetButton from './unit-reset/UnitResetButton';
 
 import CourseLicense from '../course-license';
 import messages from './messages';
