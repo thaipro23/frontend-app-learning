@@ -9,6 +9,7 @@ import {
 import { useIntl } from '@edx/frontend-platform/i18n';
 import { useSelector } from 'react-redux';
 import SequenceExamWrapper from '@edx/frontend-lib-special-exams';
+import { AttemptContext } from './Unit/AttemptContext';
 import UnitResetButton from './unit-reset/UnitResetButton';
 
 import PageLoading from '@src/generic/PageLoading';
@@ -130,6 +131,7 @@ const Sequence = ({
     global.addEventListener('message', receiveMessage);
   }, []);
 
+  const [attempt, setAttempt] = useState(null);
   const [unitHasLoaded, setUnitHasLoaded] = useState(false);
   const handleUnitLoaded = () => {
     setUnitHasLoaded(true);
@@ -217,19 +219,27 @@ const Sequence = ({
 
           <div className="unit-container flex-grow-1 pt-4">
             <UnitResetButton
+              key={unitId}
+              onNewAttempt={(sessionId) => {
+                setUnitHasLoaded(false);
+                setAttempt({ unitId, sessionId });
+              }}
               courseId={courseId}
               sequenceUsageKey={sequenceId}
               unitUsageKey={unitId}
             />
-            <SequenceContent
-              courseId={courseId}
-              gated={gated}
-              sequenceId={sequenceId}
-              unitId={unitId}
-              unitLoadedHandler={handleUnitLoaded}
-              isOriginalUserStaff={originalUserIsStaff}
-              renderUnitNavigation={renderUnitNavigation}
-            />
+            <AttemptContext.Provider value={attempt}>
+              <SequenceContent
+                key={attempt?.unitId === unitId ? attempt.sessionId : 'initial'}
+                courseId={courseId}
+                gated={gated}
+                sequenceId={sequenceId}
+                unitId={unitId}
+                unitLoadedHandler={handleUnitLoaded}
+                isOriginalUserStaff={originalUserIsStaff}
+                renderUnitNavigation={renderUnitNavigation}
+              />
+            </AttemptContext.Provider>
             {unitHasLoaded && renderUnitNavigation(false)}
           </div>
         </div>
