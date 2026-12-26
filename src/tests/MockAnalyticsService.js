@@ -10,4 +10,3 @@ export default class MockAnalyticsService {
 
   sendPageEvent = jest.fn();
 }
-
