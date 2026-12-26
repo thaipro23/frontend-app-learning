@@ -4,6 +4,7 @@ import './course-home/data/__factories__';
 import { getConfig, mergeConfig } from '@edx/frontend-platform';
 import { configure as configureI18n, IntlProvider } from '@edx/frontend-platform/i18n';
 import { configure as configureLogging } from '@edx/frontend-platform/logging';
+import { configure as configureAnalytics } from '@edx/frontend-platform/analytics';
 import { configure as configureAuth, getAuthenticatedHttpClient, MockAuthService } from '@edx/frontend-platform/auth';
 import React from 'react';
 import PropTypes from 'prop-types';
@@ -45,6 +46,20 @@ class MockLoggingService {
 
   // eslint-disable-next-line no-console
   logError = jest.fn(errorString => console.log(errorString));
+}
+
+// The production initialize() configures analytics before APP_READY. Mirror
+// that service contract in tests without emitting events over the network.
+class MockAnalyticsService {
+  sendTrackingLogEvent = jest.fn();
+
+  identifyAuthenticatedUser = jest.fn();
+
+  identifyAnonymousUser = jest.fn();
+
+  sendTrackEvent = jest.fn();
+
+  sendPageEvent = jest.fn();
 }
 
 window.getComputedStyle = jest.fn(() => ({
@@ -103,6 +118,12 @@ export function initializeMockApp() {
   const authService = configureAuth(MockAuthService, {
     config: getConfig(),
     loggingService,
+  });
+
+  configureAnalytics(MockAnalyticsService, {
+    config: getConfig(),
+    loggingService,
+    httpClient: getAuthenticatedHttpClient(),
   });
 
   // i18n doesn't have a service class to return.
