@@ -28,6 +28,7 @@ import { appendBrowserTimezoneToUrl, executeThunk } from './utils';
 import buildSimpleCourseAndSequenceMetadata from './courseware/data/__factories__/sequenceMetadata.factory';
 import { buildOutlineFromBlocks } from './courseware/data/__factories__/learningSequencesOutline.factory';
 import MockedPluginSlot from './tests/MockedPluginSlot';
+import MockAnalyticsService from './tests/MockAnalyticsService';
 
 jest.mock('@openedx/frontend-plugin-framework', () => ({
   ...jest.requireActual('@openedx/frontend-plugin-framework'),
@@ -46,20 +47,6 @@ class MockLoggingService {
 
   // eslint-disable-next-line no-console
   logError = jest.fn(errorString => console.log(errorString));
-}
-
-// The production initialize() configures analytics before APP_READY. Mirror
-// that service contract in tests without emitting events over the network.
-class MockAnalyticsService {
-  sendTrackingLogEvent = jest.fn();
-
-  identifyAuthenticatedUser = jest.fn();
-
-  identifyAnonymousUser = jest.fn();
-
-  sendTrackEvent = jest.fn();
-
-  sendPageEvent = jest.fn();
 }
 
 window.getComputedStyle = jest.fn(() => ({
