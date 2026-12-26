@@ -2,8 +2,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.5rem;
-  margin: 0 0 1.5rem;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0 0 1rem;
   padding: 1rem 1.25rem;
   border: 1px solid var(--pgn-color-light-400, #d7dfe8);
   border-left: 4px solid var(--pgn-color-primary-base, #2d6cdf);
@@ -14,6 +15,7 @@
 
 .unit-reset-panel__main {
   display: flex;
+  flex: 1 1 16rem;
   align-items: flex-start;
   gap: 1rem;
   min-width: 0;
@@ -35,6 +37,7 @@
 
 .unit-reset-panel__content {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .unit-reset-panel__eyebrow {
@@ -83,6 +86,7 @@
   align-items: center;
   gap: 1rem;
   flex-shrink: 0;
+  margin-inline-start: auto;
 }
 
 .unit-reset-panel__clock {
@@ -141,7 +145,10 @@
     padding: 1rem;
   }
 
+  .unit-reset-panel__main { flex: auto; }
+
   .unit-reset-panel__actions {
+    margin-inline-start: 0;
     align-items: stretch;
     flex-direction: column;
     gap: 0.75rem;
@@ -156,4 +163,27 @@
     justify-content: center;
     width: 100%;
   }
+}
+
+
+[data-paragon-theme-variant="dark"] .unit-reset-panel,
+[data-bs-theme="dark"] .unit-reset-panel {
+  background: #1b2738;
+  border-color: #455468;
+  border-left-color: #72afff;
+
+  .unit-reset-panel__title,
+  .unit-reset-panel__cooldown { color: #f0f6ff; }
+
+  .unit-reset-panel__eyebrow,
+  .unit-reset-panel__description,
+  .unit-reset-panel__sync { color: #c6d3e6; }
+
+  .unit-reset-panel__clock {
+    background: #283c56;
+    color: #bddcff;
+  }
+
+  &.unit-reset-panel--urgent .unit-reset-panel__clock,
+  &.unit-reset-panel--expired .unit-reset-panel__clock { color: #ffb4af; }
 }

@@ -9,6 +9,7 @@ import { useModel } from '@src/generic/model-store';
 import { usePluginsCallback } from '@src/generic/plugin-store';
 
 import messages from '../messages';
+import { AttemptContext, withAttempt } from './AttemptContext';
 import ContentIFrame from './ContentIFrame';
 import UnitSuspense from './UnitSuspense';
 import { modelKeys, views } from './constants';
@@ -43,7 +44,8 @@ const Unit = ({
     preview: shouldDisplayUnitPreview ? '1' : '0',
   }));
 
-  const iframeUrl = getUrl();
+  const attempt = React.useContext(AttemptContext);
+  const iframeUrl = withAttempt(getUrl(), id, attempt);
 
   return (
     <div className="unit">

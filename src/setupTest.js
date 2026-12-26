@@ -4,6 +4,7 @@ import './course-home/data/__factories__';
 import { getConfig, mergeConfig } from '@edx/frontend-platform';
 import { configure as configureI18n, IntlProvider } from '@edx/frontend-platform/i18n';
 import { configure as configureLogging } from '@edx/frontend-platform/logging';
+import { configure as configureAnalytics } from '@edx/frontend-platform/analytics';
 import { configure as configureAuth, getAuthenticatedHttpClient, MockAuthService } from '@edx/frontend-platform/auth';
 import React from 'react';
 import PropTypes from 'prop-types';
@@ -27,6 +28,7 @@ import { appendBrowserTimezoneToUrl, executeThunk } from './utils';
 import buildSimpleCourseAndSequenceMetadata from './courseware/data/__factories__/sequenceMetadata.factory';
 import { buildOutlineFromBlocks } from './courseware/data/__factories__/learningSequencesOutline.factory';
 import MockedPluginSlot from './tests/MockedPluginSlot';
+import MockAnalyticsService from './tests/MockAnalyticsService';
 
 jest.mock('@openedx/frontend-plugin-framework', () => ({
   ...jest.requireActual('@openedx/frontend-plugin-framework'),
@@ -103,6 +105,12 @@ export function initializeMockApp() {
   const authService = configureAuth(MockAuthService, {
     config: getConfig(),
     loggingService,
+  });
+
+  configureAnalytics(MockAnalyticsService, {
+    config: getConfig(),
+    loggingService,
+    httpClient: getAuthenticatedHttpClient(),
   });
 
   // i18n doesn't have a service class to return.

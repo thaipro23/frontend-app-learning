@@ -1,4 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback, useEffect, useRef, useState,
+} from 'react';
+import PropTypes from 'prop-types';
 import { getAuthenticatedHttpClient } from '@edx/frontend-platform/auth';
 import { getConfig } from '@edx/frontend-platform';
 
@@ -14,8 +17,8 @@ function formatWaitTime(seconds) {
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const secs = total % 60;
-  if (hours > 0) return `${hours} giờ ${minutes} phút ${secs} giây`;
-  if (minutes <= 0) return `${secs} giây`;
+  if (hours > 0) { return `${hours} giờ ${minutes} phút ${secs} giây`; }
+  if (minutes <= 0) { return `${secs} giây`; }
   return `${minutes} phút ${secs} giây`;
 }
 
@@ -26,21 +29,23 @@ function formatClock(seconds) {
   const secs = total % 60;
   const mm = String(minutes).padStart(2, '0');
   const ss = String(secs).padStart(2, '0');
-  if (hours > 0) return `${String(hours).padStart(2, '0')}:${mm}:${ss}`;
+  if (hours > 0) { return `${String(hours).padStart(2, '0')}:${mm}:${ss}`; }
   return `${mm}:${ss}`;
 }
 
-function secondsUntil(dateString) {
-  if (!dateString) return null;
+function secondsUntil(dateString, clockOffset = 0) {
+  if (!dateString) { return null; }
   const target = new Date(dateString).getTime();
-  if (Number.isNaN(target)) return null;
-  return Math.max(0, Math.floor((target - Date.now()) / 1000));
+  if (Number.isNaN(target)) { return null; }
+  return Math.max(0, Math.ceil((target - (Date.now() + clockOffset)) / 1000));
 }
 
 function refreshTimerFromWallClock(current) {
-  if (!current) return current;
-  const nextRemaining = current.expiresAt ? secondsUntil(current.expiresAt) : current.remainingSeconds;
-  const nextCooldown = current.resetAvailableAt ? secondsUntil(current.resetAvailableAt) : current.cooldownSeconds;
+  if (!current) { return current; }
+  const nextRemaining = current.expiresAt
+    ? secondsUntil(current.expiresAt, current.clockOffset) : current.remainingSeconds;
+  const nextCooldown = current.resetAvailableAt
+    ? secondsUntil(current.resetAvailableAt, current.clockOffset) : current.cooldownSeconds;
   return {
     ...current,
     remainingSeconds: nextRemaining === null || nextRemaining === undefined ? current.remainingSeconds : nextRemaining,
@@ -79,9 +84,15 @@ function normalizeTimerPayload(data) {
   );
   return {
     timerEnabled,
+    sessionId: data?.id ?? session?.id ?? data?.session_id,
+    title: config.title || 'Quiz',
+    attempt: data?.attempt_no ?? session?.attempt_no,
     status,
-    remainingSeconds: rawRemaining === null || rawRemaining === undefined ? null : Math.max(0, Math.floor(Number(rawRemaining || 0))),
-    cooldownSeconds: rawCooldown === null || rawCooldown === undefined ? 0 : Math.max(0, Math.floor(Number(rawCooldown || 0))),
+    autoSubmitGraceActive: Boolean(data?.auto_submit_grace_active ?? session?.auto_submit_grace_active),
+    remainingSeconds: rawRemaining === null || rawRemaining === undefined
+      ? null : Math.max(0, Math.floor(Number(rawRemaining || 0))),
+    cooldownSeconds: rawCooldown === null || rawCooldown === undefined
+      ? 0 : Math.max(0, Math.floor(Number(rawCooldown || 0))),
     // v25.9.16.5.32 policy: a configured timed quiz always auto-submits
     // and locks locally after timeout. This prevents old Quiz configs that were
     // created with unchecked UI options from silently disabling auto-submit.
@@ -89,14 +100,14 @@ function normalizeTimerPayload(data) {
     lockAfterTimeout: true,
     expiresAt,
     resetAvailableAt: data?.reset_available_at || session?.reset_available_at || null,
-    serverNow: data?.server_now || session?.server_now || null,
+    clockOffset: (Date.parse(data?.server_now || session?.server_now) || Date.now()) - Date.now(),
     message: data?.message || session?.message || '',
   };
 }
 
 function loadRuntimeScript(lmsBaseUrl) {
   const scriptId = 'openedx-unit-reset-quiz-runtime-js';
-  if (document.getElementById(scriptId)) return;
+  if (document.getElementById(scriptId)) { return; }
   const script = document.createElement('script');
   script.id = scriptId;
   script.async = true;
@@ -104,66 +115,38 @@ function loadRuntimeScript(lmsBaseUrl) {
   document.body.appendChild(script);
 }
 
-function getTimerSessionToken(data) {
-  const session = data?.session || data?.quiz_session || {};
-  return data?.session_id
-    || data?.quiz_session_id
-    || data?.id
-    || session?.id
-    || data?.attempt_no
-    || session?.attempt_no
-    || data?.started_at
-    || session?.started_at
-    || data?.expires_at
-    || session?.expires_at
-    || 'active';
-}
-
-function hasFreshQuizSession(normalized) {
-  return normalized?.timerEnabled && ['ACTIVE', 'SUBMITTING'].includes(String(normalized.status || '').toUpperCase());
-}
-
 function getFrameSrc(frame) {
-  if (!frame) return '';
+  if (!frame) { return ''; }
   return frame.getAttribute('src') || frame.src || '';
-}
-
-function looksLikeUnitIframe(frame, unitUsageKey) {
-  const rawSrc = getFrameSrc(frame);
-  if (!rawSrc) return false;
-  const decodedSrc = (() => {
-    try { return decodeURIComponent(rawSrc); } catch (error) { return rawSrc; }
-  })();
-  return decodedSrc.includes('/xblock/')
-    || decodedSrc.includes('block-v1:')
-    || decodedSrc.includes(unitUsageKey || '')
-    || frame.id === 'unit-iframe';
 }
 
 function getUnitIframes(unitUsageKey) {
   const frames = Array.from(document.querySelectorAll('iframe'));
-  const byId = document.getElementById('unit-iframe');
-  const candidates = [];
-  if (byId) candidates.push(byId);
-  frames.forEach((frame) => {
-    if (looksLikeUnitIframe(frame, unitUsageKey) && !candidates.includes(frame)) candidates.push(frame);
+  const matches = frames.filter((frame) => {
+    const src = getFrameSrc(frame);
+    if (!unitUsageKey || !src) { return false; }
+    try {
+      const { pathname } = new URL(src, window.location.href);
+      return decodeURIComponent(pathname).replace(/\/$/, '').endsWith(`/xblock/${unitUsageKey}`);
+    } catch { return false; }
   });
-  return candidates;
+  if (matches.length) { return matches; }
+  const current = document.querySelector('.unit-iframe-wrapper > iframe, iframe#unit-iframe');
+  if (!current || /block-v1(:|%3a)/i.test(getFrameSrc(current))) { return []; }
+  return [current];
 }
-
 
 function targetOriginForFrame(frame) {
   const rawSrc = getFrameSrc(frame);
-  if (!rawSrc) return window.location.origin;
+  if (!rawSrc) { return window.location.origin; }
   try { return new URL(rawSrc, window.location.href).origin; } catch (error) { return window.location.origin; }
 }
 
-
 function normalizeThemeVariant(value) {
   const raw = String(value || '').trim().toLowerCase();
-  if (!raw) return '';
-  if (raw.includes('dark')) return 'dark';
-  if (raw.includes('light')) return 'light';
+  if (!raw) { return ''; }
+  if (raw.includes('dark')) { return 'dark'; }
+  if (raw.includes('light')) { return 'light'; }
   return '';
 }
 
@@ -171,10 +154,11 @@ function themeVariantFromPersistedPreference() {
   try {
     for (let index = 0; index < window.localStorage.length; index += 1) {
       const key = String(window.localStorage.key(index) || '');
-      if (!/(paragon|theme|appearance|color.?scheme)/i.test(key)) continue;
+      // eslint-disable-next-line no-continue -- skip unrelated localStorage entries.
+      if (!/(paragon|theme|appearance|color.?scheme)/i.test(key)) { continue; }
       const rawValue = window.localStorage.getItem(key);
       const simpleValue = String(rawValue || '').trim().replace(/^['"]|['"]$/g, '').toLowerCase();
-      if (simpleValue === 'dark' || simpleValue === 'light') return simpleValue;
+      if (simpleValue === 'dark' || simpleValue === 'light') { return simpleValue; }
       try {
         const parsed = JSON.parse(rawValue);
         const candidates = [
@@ -188,7 +172,7 @@ function themeVariantFromPersistedPreference() {
           parsed?.value,
         ];
         const matched = candidates.map(normalizeThemeVariant).find(Boolean);
-        if (matched) return matched;
+        if (matched) { return matched; }
       } catch (error) { /* value is not JSON */ }
     }
   } catch (error) { /* localStorage can be blocked */ }
@@ -199,16 +183,16 @@ function themeVariantFromActiveStylesheets() {
   try {
     const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
     const active = links.filter((link) => {
-      if (link.disabled) return false;
+      if (link.disabled) { return false; }
       const media = String(link.media || '').trim();
-      if (!media || media.toLowerCase() === 'all') return true;
-      if (media.toLowerCase() === 'not all') return false;
+      if (!media || media.toLowerCase() === 'all') { return true; }
+      if (media.toLowerCase() === 'not all') { return false; }
       try { return window.matchMedia(media).matches; } catch (error) { return true; }
     });
-    const darkLink = active.find((link) => /(^|[\/_.-])dark([\/_.-]|$)/i.test(String(link.href || '')));
-    if (darkLink) return 'dark';
-    const lightLink = active.find((link) => /(^|[\/_.-])light([\/_.-]|$)/i.test(String(link.href || '')));
-    if (lightLink) return 'light';
+    const darkLink = active.find((link) => /(^|[/_.-])dark([/_.-]|$)/i.test(String(link.href || '')));
+    if (darkLink) { return 'dark'; }
+    const lightLink = active.find((link) => /(^|[/_.-])light([/_.-]|$)/i.test(String(link.href || '')));
+    if (lightLink) { return 'light'; }
   } catch (error) { /* ignore stylesheet lifecycle races */ }
   return '';
 }
@@ -224,9 +208,11 @@ function themeVariantFromRenderedSurface() {
     try {
       const value = window.getComputedStyle(element).backgroundColor;
       const match = String(value || '').match(/rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)/i);
-      if (!match) continue;
+      // eslint-disable-next-line no-continue -- skip non-RGB surfaces.
+      if (!match) { continue; }
       const alpha = match[4] === undefined ? 1 : Number(match[4]);
-      if (alpha < 0.5) continue;
+      // eslint-disable-next-line no-continue -- skip transparent surfaces.
+      if (alpha < 0.5) { continue; }
       const [red, green, blue] = [Number(match[1]), Number(match[2]), Number(match[3])];
       const luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
       return luminance < 0.45 ? 'dark' : 'light';
@@ -237,7 +223,7 @@ function themeVariantFromRenderedSurface() {
 
 function detectHostThemeVariant() {
   const html = document.documentElement;
-  const body = document.body;
+  const { body } = document;
   const explicit = html?.getAttribute('data-paragon-theme-variant')
     || body?.getAttribute('data-paragon-theme-variant')
     || html?.getAttribute('data-bs-theme')
@@ -245,23 +231,23 @@ function detectHostThemeVariant() {
     || html?.getAttribute('data-theme')
     || body?.getAttribute('data-theme');
   const explicitVariant = normalizeThemeVariant(explicit);
-  if (explicitVariant) return explicitVariant;
+  if (explicitVariant) { return explicitVariant; }
 
   const persisted = themeVariantFromPersistedPreference();
-  if (persisted) return persisted;
+  if (persisted) { return persisted; }
 
   const classText = `${html?.className || ''} ${body?.className || ''}`.toLowerCase();
   const classVariant = normalizeThemeVariant(classText);
-  if (classVariant) return classVariant;
+  if (classVariant) { return classVariant; }
 
   const stylesheetVariant = themeVariantFromActiveStylesheets();
-  if (stylesheetVariant) return stylesheetVariant;
+  if (stylesheetVariant) { return stylesheetVariant; }
 
   return themeVariantFromRenderedSurface();
 }
 
 function postIframeUiContract(frame, unitUsageKey, reason = 'sync') {
-  if (!frame?.contentWindow) return;
+  if (!frame?.contentWindow) { return; }
   const themeVariant = detectHostThemeVariant();
   const origin = targetOriginForFrame(frame);
   try {
@@ -284,82 +270,6 @@ function postIframeUiContract(frame, unitUsageKey, reason = 'sync') {
   } catch (error) { /* ignore cross-origin lifecycle races */ }
 }
 
-function postActiveSessionReloadToFrames({ unitUsageKey, reason, token }) {
-  const message = {
-    type: 'AI_QUIZ_ACTIVE_SESSION_READY_RELOAD',
-    unit_usage_key: unitUsageKey,
-    reason,
-    token: String(token || Date.now()),
-  };
-  Array.from(document.querySelectorAll('iframe')).forEach((frame) => {
-    try { frame.contentWindow?.postMessage(message, targetOriginForFrame(frame)); } catch (error) { /* ignore cross-origin frame access */ }
-  });
-}
-
-function reloadFrameWithNonce(frame, { unitUsageKey, reason, token }) {
-  const rawSrc = getFrameSrc(frame);
-  if (!rawSrc) return false;
-  const url = new URL(rawSrc, window.location.href);
-  url.searchParams.set('unit_reset_nonce', String(token || Date.now()));
-  url.searchParams.set('unit_reset_reason', reason);
-  url.searchParams.set('unit_reset_unit', unitUsageKey || '');
-
-  // Replace the iframe element instead of only assigning src. Some Learning MFE
-  // versions keep the old XBlock DOM alive after timeout/reset; cloning forces a
-  // clean iframe document without touching native Open edX Submit/Check buttons.
-  const nextFrame = frame.cloneNode(false);
-  nextFrame.src = url.toString();
-  nextFrame.dataset.openedxUnitResetReloadReason = reason;
-  try {
-    frame.parentNode?.insertBefore(nextFrame, frame.nextSibling);
-    frame.parentNode?.removeChild(frame);
-  } catch (error) {
-    frame.src = url.toString();
-  }
-  return true;
-}
-
-function reloadUnitIframeOnce({ courseId, unitUsageKey, data, reason }) {
-  const token = getTimerSessionToken(data) || Date.now();
-  const storageKey = `openedx-unit-reset:iframe-reloaded:${courseId}:${unitUsageKey}:${reason}:${token}`;
-
-  try {
-    if (window.sessionStorage.getItem(storageKey) === '1') return false;
-    window.sessionStorage.setItem(storageKey, '1');
-  } catch (error) {
-    // sessionStorage can be unavailable in strict browser modes. Reloading the iframe is still safe.
-  }
-
-  const reloadNow = () => {
-    postActiveSessionReloadToFrames({ unitUsageKey, reason, token });
-    const iframes = getUnitIframes(unitUsageKey);
-    let didReload = false;
-    iframes.forEach((frame) => {
-      didReload = reloadFrameWithNonce(frame, { unitUsageKey, reason, token }) || didReload;
-    });
-    return didReload;
-  };
-
-  if (reloadNow()) return true;
-
-  // The UnitResetButton can mount before the unit iframe exists. Retry briefly
-  // instead of immediately reloading the whole MFE, which can recreate the same
-  // race where /xblock renders before quiz-session/start.
-  let attempts = 0;
-  const retry = window.setInterval(() => {
-    attempts += 1;
-    if (reloadNow()) {
-      window.clearInterval(retry);
-      return;
-    }
-    if (attempts >= 20) {
-      window.clearInterval(retry);
-      window.location.reload();
-    }
-  }, 250);
-  return true;
-}
-
 async function startQuizSession(client, lmsBaseUrl, quizSessionPayload) {
   return client.post(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/start`, quizSessionPayload);
 }
@@ -370,19 +280,48 @@ function broadcastAutoSubmitToProblemFrames(quizSessionPayload) {
     course_id: quizSessionPayload?.course_id,
     sequence_usage_key: quizSessionPayload?.sequence_usage_key,
     unit_usage_key: quizSessionPayload?.unit_usage_key,
+    session_id: quizSessionPayload.session_id,
   };
-  Array.from(document.querySelectorAll('iframe')).forEach((frame) => {
-    try { frame.contentWindow?.postMessage(message, targetOriginForFrame(frame)); } catch (error) { /* ignore cross-origin frame access */ }
+  getUnitIframes(quizSessionPayload.unit_usage_key).forEach((frame) => {
+    try {
+      frame.contentWindow?.postMessage(message, targetOriginForFrame(frame));
+    } catch (error) { /* ignore cross-origin frame access */ }
   });
 }
 
-export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageKey }) {
+const UnitResetButton = ({
+  courseId, sequenceUsageKey, unitUsageKey, onNewAttempt,
+}) => {
   const [loading, setLoading] = useState(false);
   const [timerLoading, setTimerLoading] = useState(false);
   const [timerUnavailable, setTimerUnavailable] = useState(false);
   const [timer, setTimer] = useState(null);
   const timeoutHandledRef = useRef(false);
-  const initialStartDoneRef = useRef(false);
+  const statusVersion = useRef(0);
+  const activeSession = useRef(null);
+  const resetPending = useRef(false);
+  const mounted = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState(false);
+  const onNewAttemptRef = useRef(onNewAttempt);
+  onNewAttemptRef.current = onNewAttempt;
+
+  const applySession = useCallback((data) => {
+    const normalized = normalizeTimerPayload(data);
+    const previous = activeSession.current;
+    activeSession.current = normalized.sessionId;
+    setTimer(normalized);
+    if (normalized.timerEnabled) { loadRuntimeScript(getLmsBaseUrl()); }
+    if (previous && normalized.sessionId && previous !== normalized.sessionId) {
+      setSubmitError(false);
+      // Remount the XBlock through React, preserving the header, sidebar and navigation.
+      if (onNewAttemptRef.current) {
+        onNewAttemptRef.current(normalized.sessionId);
+      } else {
+        window.location.reload();
+      }
+    }
+  }, []);
 
   const quizSessionPayload = {
     course_id: courseId,
@@ -391,7 +330,8 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
   };
 
   const loadTimerStatus = useCallback(async ({ startIfNeeded = false } = {}) => {
-    if (!courseId || !unitUsageKey || timerUnavailable) return;
+    if (!courseId || !unitUsageKey || timerUnavailable || resetPending.current) { return; }
+    const version = ++statusVersion.current;
     const client = getAuthenticatedHttpClient();
     const lmsBaseUrl = getLmsBaseUrl();
     try {
@@ -399,40 +339,36 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
       if (startIfNeeded) {
         try {
           const startResponse = await startQuizSession(client, lmsBaseUrl, quizSessionPayload);
-          const normalized = normalizeTimerPayload(startResponse?.data);
-          setTimer(normalized);
-          if (normalized.timerEnabled) {
-            loadRuntimeScript(lmsBaseUrl);
-            // Do not hard-remount the iframe on the first page entry. In Ulmo MFE
-            // this can race the initial XBlock render and leave a blank unit until F5.
-            // Hard remount is reserved for explicit reset/start after "Làm lại bài".
-            initialStartDoneRef.current = true;
-          }
+          if (version === statusVersion.current) { applySession(startResponse.data); }
           return;
         } catch (startError) {
-          if (![404, 405].includes(startError?.response?.status)) throw startError;
+          if (![404, 405].includes(startError?.response?.status)) { throw startError; }
         }
       }
       const response = await client.get(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/status`, { params: quizSessionPayload });
-      const normalized = normalizeTimerPayload(response?.data);
-      setTimer(normalized);
-      if (normalized.timerEnabled) loadRuntimeScript(lmsBaseUrl);
+      if (version === statusVersion.current) { applySession(response.data); }
     } catch (error) {
+      if (version !== statusVersion.current) { return; }
       if ([404, 405].includes(error?.response?.status)) {
         setTimerUnavailable(true);
         return;
       }
-      setTimer(null);
+      // Keep the last server deadline during a temporary connection error.
     } finally {
-      setTimerLoading(false);
+      if (version === statusVersion.current) { setTimerLoading(false); }
     }
-  }, [courseId, unitUsageKey, sequenceUsageKey, timerUnavailable]);
+  }, [courseId, unitUsageKey, sequenceUsageKey, timerUnavailable, applySession]);
 
   useEffect(() => {
     setTimerUnavailable(false);
     setTimer(null);
     timeoutHandledRef.current = false;
-    initialStartDoneRef.current = false;
+    mounted.current = true;
+    activeSession.current = null;
+    return () => {
+      mounted.current = false;
+      statusVersion.current += 1;
+    };
   }, [courseId, unitUsageKey, sequenceUsageKey]);
 
   // Synchronize the Paragon theme into the cross-origin LMS XBlock iframe on
@@ -445,11 +381,11 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
     let queued = null;
 
     const bindFrame = (frame) => {
-      if (!frame || boundFrames.has(frame)) return;
+      if (!frame || boundFrames.has(frame)) { return; }
       const onLoad = () => {
         [0, 80, 250, 700].forEach((delay) => {
           const id = window.setTimeout(() => {
-            if (!stopped) postIframeUiContract(frame, unitUsageKey, 'iframe-load');
+            if (!stopped) { postIframeUiContract(frame, unitUsageKey, 'iframe-load'); }
           }, delay);
           timers.push(id);
         });
@@ -460,7 +396,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
     };
 
     const syncAll = (reason) => {
-      if (stopped) return;
+      if (stopped) { return; }
       getUnitIframes(unitUsageKey).forEach((frame) => {
         bindFrame(frame);
         postIframeUiContract(frame, unitUsageKey, reason);
@@ -468,7 +404,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
     };
 
     const queueSync = (reason) => {
-      if (queued) window.clearTimeout(queued);
+      if (queued) { window.clearTimeout(queued); }
       queued = window.setTimeout(() => {
         queued = null;
         syncAll(reason);
@@ -482,7 +418,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
         }
         return Array.from(record.addedNodes || []).some((node) => node?.tagName === 'IFRAME' || node?.querySelector?.('iframe'));
       });
-      if (relevant) queueSync('dom-or-theme-change');
+      if (relevant) { queueSync('dom-or-theme-change'); }
     });
     observer.observe(document.documentElement, {
       attributes: true,
@@ -493,13 +429,17 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
 
     const onStorage = () => queueSync('storage-theme-change');
     const onThemeStylesheetLoad = (event) => {
-      if (event?.target?.tagName === 'LINK' && event.target.rel === 'stylesheet') queueSync('theme-stylesheet-load');
+      if (event?.target?.tagName === 'LINK' && event.target.rel === 'stylesheet') {
+        queueSync('theme-stylesheet-load');
+      }
     };
-    const onVisible = () => { if (document.visibilityState === 'visible') queueSync('visible'); };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') { queueSync('visible'); }
+    };
     const onMessage = (event) => {
-      if (event?.data?.type !== 'AI_QUIZ_IFRAME_READY') return;
+      if (event?.data?.type !== 'AI_QUIZ_IFRAME_READY') { return; }
       const frame = getUnitIframes(unitUsageKey).find((candidate) => candidate.contentWindow === event.source);
-      if (frame) postIframeUiContract(frame, unitUsageKey, 'iframe-ready');
+      if (frame) { postIframeUiContract(frame, unitUsageKey, 'iframe-ready'); }
     };
     window.addEventListener('storage', onStorage);
     window.addEventListener('message', onMessage);
@@ -516,7 +456,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
     return () => {
       stopped = true;
       observer.disconnect();
-      if (queued) window.clearTimeout(queued);
+      if (queued) { window.clearTimeout(queued); }
       timers.forEach((id) => window.clearTimeout(id));
       boundFrames.forEach((onLoad, frame) => frame.removeEventListener('load', onLoad));
       window.removeEventListener('storage', onStorage);
@@ -529,12 +469,14 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
   useEffect(() => { loadTimerStatus({ startIfNeeded: true }); }, [loadTimerStatus]);
 
   useEffect(() => {
-    if (!timer?.timerEnabled || timer.remainingSeconds === null || timer.remainingSeconds === undefined) return undefined;
+    if (!timer?.timerEnabled || timer.remainingSeconds === null || timer.remainingSeconds === undefined) {
+      return undefined;
+    }
     const tick = () => setTimer((current) => refreshTimerFromWallClock(current));
     const interval = window.setInterval(tick, 1000);
     const onVisible = () => {
       tick();
-      if (document.visibilityState === 'visible') loadTimerStatus();
+      if (document.visibilityState === 'visible') { loadTimerStatus(); }
     };
     const onFocus = () => { tick(); loadTimerStatus(); };
     document.addEventListener('visibilitychange', onVisible);
@@ -548,151 +490,143 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
   }, [timer?.timerEnabled, timer?.expiresAt, timer?.resetAvailableAt, loadTimerStatus]);
 
   useEffect(() => {
-    if (!timer?.timerEnabled || timer.remainingSeconds !== 0 || timeoutHandledRef.current) return;
-    if (['EXPIRED', 'LOCKED', 'RESET_WAIT', 'RESET_READY'].includes(timer.status)) return;
-    timeoutHandledRef.current = true;
+    if (timer?.status !== 'SUBMITTING' || submitting) { return undefined; }
+    const poll = window.setInterval(loadTimerStatus, 3000);
+    return () => window.clearInterval(poll);
+  }, [timer?.status, submitting, loadTimerStatus]);
+
+  useEffect(() => {
+    if (loading || submitting || !timer?.timerEnabled || timer.remainingSeconds !== 0
+      || !timer.sessionId || timeoutHandledRef.current === timer.sessionId) { return; }
+    if (['LOCKED', 'RESET_WAIT', 'RESET_READY', 'SUBMITTING'].includes(timer.status)) { return; }
+    if (timer.status === 'EXPIRED' && !timer.autoSubmitGraceActive) { return; }
+    timeoutHandledRef.current = timer.sessionId;
+    setSubmitting(true);
 
     const handleTimeout = async () => {
       const client = getAuthenticatedHttpClient();
       const lmsBaseUrl = getLmsBaseUrl();
       let submittedProblemCount = 0;
-      try { await client.post(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/timeout`, quizSessionPayload); } catch (error) { /* continue */ }
+      const attemptPayload = { ...quizSessionPayload, session_id: timer.sessionId };
+      try {
+        const response = await client.post(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/timeout`, attemptPayload);
+        if (!mounted.current || activeSession.current !== timer.sessionId) { return; }
+        if (response?.data?.status !== 'SUBMITTING' || response.data.accepted === false) {
+          await loadTimerStatus();
+          return;
+        }
+      } catch (error) {
+        if (!mounted.current || activeSession.current !== timer.sessionId) { return; }
+        if (error?.response?.status === 409) {
+          timeoutHandledRef.current = false;
+        } else {
+          setSubmitError(true);
+        }
+        await loadTimerStatus();
+        return;
+      }
       if (timer.autoSubmitOnTimeout) {
         submittedProblemCount = await new Promise((resolve) => {
           let resolved = false;
           const done = (event) => {
-            if (event?.data?.type !== 'AI_QUIZ_TIMEOUT_API_SUBMIT_DONE') return;
+            if (event?.data?.type !== 'AI_QUIZ_TIMEOUT_API_SUBMIT_DONE') { return; }
+            if (event.data.session_id !== timer.sessionId) { return; }
+            if (!getUnitIframes(unitUsageKey).some((frame) => frame.contentWindow === event.source
+              && targetOriginForFrame(frame) === event.origin)) { return; }
+            if (event.data.failed_problem_count) { setSubmitError(true); }
             resolved = true;
             window.removeEventListener('message', done);
             resolve(Number(event.data.submitted_problem_count || 0));
           };
           window.addEventListener('message', done);
-          broadcastAutoSubmitToProblemFrames(quizSessionPayload);
+          broadcastAutoSubmitToProblemFrames(attemptPayload);
           window.setTimeout(() => {
             if (!resolved) {
               window.removeEventListener('message', done);
+              setSubmitError(true);
               resolve(0);
             }
           }, 15000);
         });
       }
+      if (!mounted.current || activeSession.current !== timer.sessionId) { return; }
       try {
         await client.post(`${lmsBaseUrl}/api/unit-reset/v1/quiz-session/lock`, {
-          ...quizSessionPayload,
+          ...attemptPayload,
           submitted_problem_count: submittedProblemCount,
           auto_submit_done: true,
           auto_submit_mode: 'problem_check_api',
         });
-      } catch (error) { /* server guard still blocks late submits after grace */ }
-      setTimer((current) => current ? {
-        ...current,
-        status: 'EXPIRED',
-        remainingSeconds: 0,
-        message: 'Đã hết giờ. Hệ thống đã gửi nộp bài qua API cho các câu bạn đã chọn.',
-      } : current);
+      } catch (error) { setSubmitError(true); }
       await loadTimerStatus();
     };
 
-    handleTimeout();
-  }, [timer?.timerEnabled, timer?.remainingSeconds, timer?.status, timer?.autoSubmitOnTimeout, timer?.lockAfterTimeout, courseId, sequenceUsageKey, unitUsageKey, loadTimerStatus]);
+    handleTimeout().finally(() => setSubmitting(false));
+  }, [loading, submitting, timer?.timerEnabled, timer?.remainingSeconds, timer?.sessionId, timer?.status,
+    timer?.autoSubmitGraceActive, timer?.autoSubmitOnTimeout, timer?.lockAfterTimeout,
+    courseId, sequenceUsageKey, unitUsageKey, loadTimerStatus]);
 
-  if (!courseId || !unitUsageKey) return null;
+  if (!courseId || !unitUsageKey) { return null; }
 
   const handleReset = async () => {
-    const cooldownSeconds = timer?.cooldownSeconds || 0;
-    const cooldownNotice = cooldownSeconds > 0
-      ? `\n\nBạn đang trong thời gian chờ. Nếu chưa đủ thời gian, hệ thống sẽ báo còn phải chờ ${formatWaitTime(cooldownSeconds)}.`
-      : '';
-    const confirmed = window.confirm(`Bạn chắc chắn muốn làm lại bài này? Bài làm hiện tại sẽ bị xóa và hệ thống sẽ random lại bộ câu hỏi mới.${cooldownNotice}`);
-    if (!confirmed) return;
+    if (resetPending.current || !timer?.sessionId) { return; }
+    // eslint-disable-next-line no-alert -- native reset confirmation/status.
+    const confirmed = window.confirm('Làm lại bài này? Câu trả lời hiện tại sẽ bị xóa và thời gian của lượt mới sẽ bắt đầu ngay.');
+    if (!confirmed) { return; }
 
+    resetPending.current = true;
+    statusVersion.current += 1;
+    setTimerLoading(false);
     setLoading(true);
     try {
       const client = getAuthenticatedHttpClient();
-      const lmsBaseUrl = getLmsBaseUrl();
-      const endpoint = timer?.timerEnabled ? `${lmsBaseUrl}/api/unit-reset/v1/quiz-session/reset` : `${lmsBaseUrl}/api/unit-reset/v1/reset/`;
-      const response = await client.post(endpoint, quizSessionPayload);
-      if (response?.data?.success === true || response?.data?.ok === true) {
-        if (timer?.timerEnabled) {
-          try {
-            const startResponse = await startQuizSession(client, lmsBaseUrl, quizSessionPayload);
-            const normalized = normalizeTimerPayload(startResponse?.data);
-            setTimer(normalized);
-            if (normalized.timerEnabled) loadRuntimeScript(lmsBaseUrl);
-            if (hasFreshQuizSession(normalized)) {
-              reloadUnitIframeOnce({
-                courseId,
-                unitUsageKey,
-                data: startResponse?.data || response?.data,
-                reason: 'quiz-session-reset-start',
-              });
-            } else {
-              window.alert(normalized.message || 'Lượt làm mới chưa sẵn sàng. Vui lòng tải lại trang sau khi hết thời gian chờ.');
-              await loadTimerStatus();
-            }
-            return;
-          } catch (startError) {
-            // Last-resort fallback: reload the whole MFE if the explicit start endpoint is unavailable.
-            window.location.reload();
-            return;
-          }
-        }
-        window.location.reload();
+      const url = `${getLmsBaseUrl()}/api/unit-reset/v1/quiz-session/reset`;
+      const { data } = await client.post(url, { ...quizSessionPayload, session_id: timer.sessionId });
+      if (!mounted.current) { return; }
+      if (data?.success && data.id && data.id !== timer.sessionId) {
+        applySession(data);
         return;
       }
-      window.alert(response?.data?.message || 'Không thể làm lại bài.');
+      // eslint-disable-next-line no-alert -- native reset confirmation/status.
+      window.alert(data?.message || 'Chưa xác nhận được lượt mới. Vui lòng tải lại trang.');
     } catch (error) {
+      if (!mounted.current) { return; }
+      resetPending.current = false;
       const data = error?.response?.data;
-      if (error?.response?.status === 404 && timer?.timerEnabled) {
-        try {
-          const client = getAuthenticatedHttpClient();
-          const lmsBaseUrl = getLmsBaseUrl();
-          const response = await client.post(`${lmsBaseUrl}/api/unit-reset/v1/reset/`, quizSessionPayload);
-          if (response?.data?.success === true || response?.data?.ok === true) {
-            try {
-              const startResponse = await startQuizSession(client, lmsBaseUrl, quizSessionPayload);
-              const normalized = normalizeTimerPayload(startResponse?.data);
-              setTimer(normalized);
-              if (normalized.timerEnabled) loadRuntimeScript(lmsBaseUrl);
-              if (hasFreshQuizSession(normalized)) {
-                reloadUnitIframeOnce({
-                  courseId,
-                  unitUsageKey,
-                  data: startResponse?.data || response?.data,
-                  reason: 'quiz-session-reset-fallback-start',
-                });
-              } else {
-                window.alert(normalized.message || 'Lượt làm mới chưa sẵn sàng. Vui lòng tải lại trang sau khi hết thời gian chờ.');
-                await loadTimerStatus();
-              }
-              return;
-            } catch (startError) {
-              window.location.reload();
-              return;
-            }
-          }
-        } catch (fallbackError) { /* continue */ }
+      if (data?.code === 'QUIZ_ATTEMPT_CHANGED') {
+        await loadTimerStatus();
+        // eslint-disable-next-line no-alert -- native reset confirmation/status.
+        window.alert(data.message);
+        return;
       }
       if (data?.code === 'RESET_COOLDOWN' || data?.error_code === 'cooldown_not_expired') {
-        const waitSeconds = Number(data?.wait_seconds || data?.remaining_seconds || data?.cooldown_remaining_seconds || 0);
+        const waitSeconds = Number(data?.wait_seconds || data?.remaining_seconds
+          || data?.cooldown_remaining_seconds || 0);
         if (waitSeconds <= 0) {
+          // eslint-disable-next-line no-alert -- native reset confirmation/status.
           window.alert('Đã hết thời gian chờ. Vui lòng bấm Làm lại bài một lần nữa.');
         } else {
+          // eslint-disable-next-line no-alert -- native reset confirmation/status.
           window.alert(`Bạn cần chờ thêm ${formatWaitTime(waitSeconds)} để làm lại bài.`);
         }
         await loadTimerStatus();
         return;
       }
       if (error?.response?.status === 403) {
+        // eslint-disable-next-line no-alert -- native reset confirmation/status.
         window.alert(data?.message || 'Bạn không có quyền làm lại bài này.');
         return;
       }
       if (error?.response?.status === 401) {
+        // eslint-disable-next-line no-alert -- native reset confirmation/status.
         window.alert('Bạn cần đăng nhập để làm lại bài.');
         return;
       }
-      window.alert(data?.message || 'Có lỗi hệ thống khi làm lại bài.');
+      await loadTimerStatus();
+      // eslint-disable-next-line no-alert -- native reset confirmation/status.
+      window.alert(data?.message || 'Chưa xác nhận được kết quả làm lại. Hãy kiểm tra lượt hiện tại.');
     } finally {
+      resetPending.current = false;
       setLoading(false);
     }
   };
@@ -700,7 +634,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
   // Only render the timed quiz panel after the LMS plugin confirms this unit
   // has an active/configured quiz timer. Non-timed videos/html units must not
   // show the reset action, otherwise "Làm lại bài" appears across the course.
-  if (timerUnavailable || !timer?.timerEnabled) return null;
+  if (timerUnavailable || !timer?.timerEnabled) { return null; }
 
   const showTimer = timer.remainingSeconds !== null && timer.remainingSeconds !== undefined;
   const isExpired = showTimer && timer.remainingSeconds <= 0;
@@ -710,11 +644,18 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
   const timerStatus = String(timer?.status || '').toUpperCase();
   const isLocked = ['EXPIRED', 'LOCKED', 'RESET_WAIT'].includes(timerStatus) || isExpired;
   const panelTitle = isExpired || isLocked ? 'Đã hết giờ' : 'Thời gian làm bài';
-  const panelDescription = isExpired || isLocked
-    ? 'Hệ thống đã tự nộp các câu bạn đã chọn và khóa lượt làm này.'
-    : isUrgent
-      ? 'Sắp hết giờ. Hãy kiểm tra lại đáp án trước khi hệ thống tự nộp.'
-      : 'Hệ thống sẽ tự nộp bài khi hết thời gian.';
+  let panelDescription = 'Hệ thống sẽ tự nộp bài khi hết thời gian.';
+  if (isExpired || isLocked) {
+    panelDescription = 'Lượt này đã kết thúc. Kiểm tra kết quả từng câu bên dưới.';
+  } else if (isUrgent) {
+    panelDescription = 'Sắp hết giờ. Hãy kiểm tra lại đáp án trước khi hệ thống tự nộp.';
+  }
+  let statusMessage = panelDescription;
+  if (submitError) {
+    statusMessage = 'Chưa xác nhận được kết quả tự nộp. Kiểm tra lại các câu bên dưới.';
+  } else if (submitting) {
+    statusMessage = 'Đang tự nộp các câu đã chọn…';
+  }
   const wrapperClassName = [
     'unit-reset-panel',
     isExpired || isLocked ? 'unit-reset-panel--expired' : '',
@@ -727,7 +668,6 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
   return (
     <section
       className={wrapperClassName}
-      aria-live="polite"
       aria-describedby={statusId}
       data-timer-status={timerStatus || 'UNKNOWN'}
     >
@@ -737,10 +677,10 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
         </div>
 
         <div className="unit-reset-panel__content">
-          <div className="unit-reset-panel__eyebrow">Quiz tự luyện</div>
+          <div className="unit-reset-panel__eyebrow">{timer.title}{timer.attempt ? ` · Lượt ${timer.attempt}` : ''}</div>
           <div className="unit-reset-panel__title">{panelTitle}</div>
           <div id={statusId} className="unit-reset-panel__description">
-            {panelDescription}
+            {statusMessage}
           </div>
 
           {isCoolingDown && (
@@ -769,7 +709,7 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
           type="button"
           className="btn btn-outline-primary unit-reset-panel__reset-btn"
           onClick={handleReset}
-          disabled={loading}
+          disabled={!timer.sessionId || loading || submitting || (isExpired && timerStatus === 'ACTIVE') || timerLoading || isCoolingDown || timerStatus === 'SUBMITTING'}
         >
           {loading ? (
             <>
@@ -781,4 +721,15 @@ export default function UnitResetButton({ courseId, sequenceUsageKey, unitUsageK
       </div>
     </section>
   );
-}
+};
+
+UnitResetButton.propTypes = {
+  courseId: PropTypes.string.isRequired,
+  sequenceUsageKey: PropTypes.string.isRequired,
+  unitUsageKey: PropTypes.string.isRequired,
+  onNewAttempt: PropTypes.func,
+};
+
+UnitResetButton.defaultProps = { onNewAttempt: undefined };
+
+export default UnitResetButton;
